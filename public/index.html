@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dead Rails Gift Shop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Rye&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Mau pakai gambar banner sendiri? Taruh file bernama banner.jpg di folder public.
+     Kalau file itu ada, ilustrasi bawaan di bawah otomatis diganti. -->
+<header class="hero banner" id="banner">
+  <svg class="scene" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <circle class="sun" cx="900" cy="175" r="80" fill="#ffd98a"/>
+    <path d="M0 300V205L80 150H190L240 205L330 185L395 232V300Z" fill="#5a2a17"/>
+    <path d="M690 300V205L750 140H900L950 200H1010L1060 160H1140L1200 215V300Z" fill="#5a2a17"/>
+    <rect y="248" width="1200" height="52" fill="#2f170d"/>
+    <rect y="262" width="1200" height="4" fill="#8a5a2b"/>
+    <g class="train" fill="#1a0d07">
+      <rect x="560" y="226" width="90" height="32"/><rect x="660" y="226" width="90" height="32"/>
+      <rect x="770" y="226" width="80" height="32"/><rect x="850" y="236" width="70" height="22" rx="8"/>
+      <rect x="900" y="212" width="14" height="26"/><rect x="772" y="208" width="52" height="20"/>
+      <circle cx="590" cy="262" r="9"/><circle cx="620" cy="262" r="9"/><circle cx="690" cy="262" r="9"/>
+      <circle cx="720" cy="262" r="9"/><circle cx="790" cy="262" r="11"/><circle cx="825" cy="262" r="11"/>
+      <circle cx="880" cy="262" r="9"/><circle cx="910" cy="262" r="9"/>
+      <circle class="puff" cx="907" cy="205" r="7" fill="#e9d8c0"/><circle class="puff p2" cx="907" cy="205" r="7" fill="#e9d8c0"/><circle class="puff p3" cx="907" cy="205" r="7" fill="#e9d8c0"/>
+    </g>
+    <g fill="#1a0d07"><rect x="1060" y="200" width="10" height="50"/><rect x="1045" y="215" width="40" height="8"/></g>
+  </svg>
+  <div class="hero-in">
+    <h1>DEAD RAILS</h1>
+    <p>Toko gift kereta dan class. Pilih sesukamu, bayar, lalu chat dengan penjual.</p>
+    <nav class="social" id="social" aria-label="Kontak penjual"></nav>
+  </div>
+</header>
+
+<main class="page">
+  <div class="layout">
+    <section aria-label="Katalog">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-type="train" aria-selected="true">Kereta</button>
+        <button class="tab" role="tab" data-type="class" aria-selected="false">Class</button>
+      </div>
+      <ul class="grid" id="items" role="group" aria-label="Daftar item"></ul>
+    </section>
+
+    <form class="card panel" id="orderForm">
+      <h2>Pesanan kamu</h2>
+      <p class="empty" id="empty">Belum ada item dipilih. Klik item di katalog.</p>
+      <ul class="lines" id="lines"></ul>
+      <p class="estimate" id="estimate" hidden><span>Perkiraan total</span><span id="estTotal"></span></p>
+      <button type="button" class="linkbtn" id="clearBtn" hidden style="margin-bottom:16px">Kosongkan pilihan</button>
+
+      <label for="username">Username Roblox kamu</label>
+      <input id="username" type="text" autocomplete="off" maxlength="20" placeholder="contoh: BudiRails99" required>
+      <p class="hint">Akun yang akan menerima gift. 3 sampai 20 karakter: huruf, angka, dan garis bawah.</p>
+
+      <fieldset class="methods" id="methods">
+        <legend>Metode pembayaran</legend>
+      </fieldset>
+
+      <button type="submit" id="submitBtn" disabled>Buat pesanan</button>
+      <p id="msg" role="status"></p>
+    </form>
+  </div>
+</main>
+
+<script src="config.js"></script>
+<script src="chat.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  let shop = null, type = "train";
+  [["Discord", SITE.discord], ["TikTok", SITE.tiktok]].forEach(([n, u]) => { const a = document.createElement("a"); a.href = u; a.target = "_blank"; a.rel = "noopener"; a.textContent = n; $("social").appendChild(a); });
+  const selItems = new Set(), selBundles = new Set();
+
+  // Pakai banner.jpg kalau ada
+  const probe = new Image();
+  probe.onload = () => $("banner").classList.add("custom");
+  probe.src = "banner.jpg";
+
+  const covered = t => shop.bundles.some(b => b.type === t && selBundles.has(b.id));
+
+  function currentLines() {
+    const out = [];
+    shop.bundles.filter(b => selBundles.has(b.id)).forEach(b => out.push({ name: `${b.name} (${b.count} item)`, price: b.price }));
+    shop.items.filter(i => selItems.has(i.id) && !covered(i.type)).forEach(i => out.push({ name: i.name, price: i.price }));
+    return out;
+  }
+
+  function makeCard(opts) {
+    const li = document.createElement("li");
+    li.className = "card-item" + (opts.bundle ? " bundle" : "");
+    li.tabIndex = opts.disabled ? -1 : 0;
+    li.setAttribute("role", "checkbox");
+    li.setAttribute("aria-checked", String(opts.checked));
+    if (opts.disabled) li.setAttribute("aria-disabled", "true");
+    const add = (cls, text) => { const s = document.createElement("span"); s.className = cls; s.textContent = text; li.appendChild(s); };
+    if (opts.bundle) { add("icon", opts.icon); add("name", opts.name); add("price", rupiah(opts.price)); }
+    else { add("icon", opts.icon); add("name", opts.name); add("price", rupiah(opts.price)); if (opts.note) add("note", opts.note); }
+    if (!opts.disabled) {
+      li.addEventListener("click", opts.toggle);
+      li.addEventListener("keydown", e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); opts.toggle(); } });
+    }
+    return li;
+  }
+
+  function toggle(set, id) { set.has(id) ? set.delete(id) : set.add(id); renderAll(); }
+
+  function renderList(animate = false) {
+    const nodes = [];
+    shop.bundles.filter(b => b.type === type).forEach(b => nodes.push(makeCard({
+      bundle: true, icon: type === "train" ? "🚂" : "🤠", name: `${b.name} (${b.count} item)`, price: b.price,
+      checked: selBundles.has(b.id), toggle: () => toggle(selBundles, b.id)
+    })));
+    const inBundle = covered(type);
+    shop.items.filter(i => i.type === type).forEach(i => nodes.push(makeCard({
+      icon: type === "train" ? "🚂" : "🎭", name: i.name, price: i.price,
+      checked: inBundle || selItems.has(i.id), disabled: inBundle, note: inBundle ? "Termasuk paket" : "",
+      toggle: () => toggle(selItems, i.id)
+    })));
+    nodes.forEach((n, i) => n.style.setProperty("--i", i));
+    $("items").classList.toggle("enter", animate);
+    $("items").replaceChildren(...nodes);
+  }
+
+  function renderSummary() {
+    const lines = currentLines();
+    $("lines").replaceChildren(...lines.map(l => {
+      const li = document.createElement("li");
+      const a = document.createElement("span"); a.textContent = l.name;
+      const b = document.createElement("span"); b.textContent = rupiah(l.price);
+      li.append(a, b);
+      return li;
+    }));
+    $("empty").hidden = lines.length > 0;
+    $("estimate").hidden = lines.length === 0;
+    $("clearBtn").hidden = lines.length === 0;
+    $("estTotal").textContent = rupiah(lines.reduce((s, l) => s + l.price, 0));
+    $("submitBtn").disabled = !(lines.length && document.querySelector('input[name="method"]:checked'));
+  }
+
+  function renderAll(animate = false) { renderList(animate); renderSummary(); }
+
+  function renderMethods(methods) {
+    methods.forEach(m => {
+      const label = document.createElement("label");
+      label.className = "method";
+      const radio = document.createElement("input");
+      radio.type = "radio"; radio.name = "method"; radio.value = m.id;
+      radio.addEventListener("change", renderSummary);
+      label.append(radio, document.createTextNode(m.name));
+      $("methods").appendChild(label);
+    });
+  }
+
+  document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
+    type = t.dataset.type;
+    document.querySelectorAll(".tab").forEach(x => x.setAttribute("aria-selected", String(x === t)));
+    renderList(true);
+  }));
+
+  $("clearBtn").addEventListener("click", () => { selItems.clear(); selBundles.clear(); renderAll(); });
+
+  fetch("/api/shop").then(r => r.json())
+    .then(data => { shop = data; renderMethods(data.methods); renderAll(true); })
+    .catch(() => showError($("msg"), "Gagal memuat data. Pastikan server berjalan dan buka lewat http://localhost:3000."));
+
+  $("orderForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const username = $("username").value.trim();
+    const method = document.querySelector('input[name="method"]:checked');
+    const msg = $("msg");
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
+      msg.className = "err";
+      msg.textContent = "Username tidak valid. Pakai 3 sampai 20 huruf, angka, atau garis bawah.";
+      return;
+    }
+    $("submitBtn").disabled = true;
+    msg.className = "";
+    msg.textContent = "Membuat pesanan...";
+    try {
+      const res = await fetch("/api/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemIds: [...selItems], bundleIds: [...selBundles], username, methodId: method.value })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal membuat pesanan.");
+      // Halaman berikutnya berisi instruksi bayar dan chat. Token di link adalah kunci aksesnya.
+      location.href = `chat.html?order=${data.orderId}&token=${data.token}`;
+    } catch (err) {
+      showError(msg, err.name === "TypeError" ? "Tidak bisa terhubung ke server." : err.message);
+      renderSummary();
+    }
+  });
+</script>
+</body>
+</html>

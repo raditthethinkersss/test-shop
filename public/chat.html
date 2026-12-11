@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pesanan kamu</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Rye&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero">
+  <div class="hero-in">
+    <h1>Pesanan kamu</h1>
+    <p id="info">Memuat pesanan...</p>
+  </div>
+</header>
+
+<main class="page narrow">
+  <ol class="steps" id="steps"><li>Bayar</li><li>Diperiksa</li><li>Add friend dan gift</li><li>Selesai</li></ol>
+  <section class="card" id="sellerCard" hidden>
+    <h2>Akun Roblox penjual</h2>
+    <div class="seller">
+      <strong id="sellerName"></strong>
+      <button type="button" id="copyBtn">Salin username</button>
+    </div>
+    <p class="hint" style="margin-bottom:0">Add friend akun ini setelah pembayaranmu dikonfirmasi, lalu kabari di chat.</p>
+  </section>
+
+  <section class="card" id="itemsCard" hidden>
+    <h2>Item pesanan</h2>
+    <ul class="lines" id="itemLines" style="margin:0"></ul>
+  </section>
+
+  <section class="card" id="pay" hidden>
+    <h2>Pembayaran</h2>
+    <p style="margin:0 0 4px">Transfer tepat sejumlah ini (termasuk kode unik):</p>
+    <p class="total" id="total" style="margin:0 0 14px"></p>
+    <div class="payinfo" id="payInfo"></div>
+    <div id="proofBox">
+      <label for="proof">Bukti pembayaran (wajib, PNG atau JPG, maksimal 2 MB)</label>
+      <input type="file" id="proof" accept="image/png,image/jpeg" style="margin-bottom:14px">
+      <img id="preview" class="preview" alt="Pratinjau bukti bayar" hidden>
+      <button type="button" id="paidBtn" disabled>Saya sudah bayar</button>
+    </div>
+    <p class="msg" id="payMsg" role="status"></p>
+  </section>
+
+  <h2 style="color:var(--gold)">Chat dengan penjual</h2>
+  <div class="chat" id="box" aria-live="polite"></div>
+  <form class="sendrow" id="form">
+    <input id="text" type="text" maxlength="500" autocomplete="off" placeholder="Tulis pesan ke penjual" aria-label="Pesan" required>
+    <button type="submit">Kirim</button>
+  </form>
+  <p class="sub" style="margin-top:18px">Simpan link halaman ini supaya kamu bisa kembali kapan saja. Jangan bagikan ke orang lain, karena link ini adalah kunci akses pesananmu.</p>
+</main>
+
+<script src="config.js"></script>
+<script src="chat.js"></script>
+<script>
+  const params = new URLSearchParams(location.search);
+  const id = params.get("order");
+  const token = params.get("token") || "";
+  const $ = el => document.getElementById(el);
+  let payInfoBuilt = false, staticBuilt = false;
+
+  function buildPayInfo(method) {
+    const box = $("payInfo");
+    box.replaceChildren();
+    const name = document.createElement("div");
+    name.className = "big";
+    name.textContent = method.name;
+    box.appendChild(name);
+    if (method.account) {
+      const acc = document.createElement("div");
+      acc.textContent = `No. ${method.account} a.n. ${method.holder}`;
+      box.appendChild(acc);
+    }
+    if (method.note) {
+      const note = document.createElement("div");
+      note.textContent = method.note;
+      box.appendChild(note);
+    }
+    if (method.image) {
+      const img = document.createElement("img");
+      img.src = method.image;
+      img.alt = "Kode QR pembayaran";
+      img.onerror = () => img.remove(); // sembunyikan kalau gambar belum ditaruh di folder public
+      box.appendChild(img);
+    }
+  }
+
+  function buildStatic(o) {
+    $("sellerName").textContent = o.seller;
+    $("sellerCard").hidden = false;
+    $("copyBtn").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(o.seller); $("copyBtn").textContent = "Tersalin"; }
+      catch { $("copyBtn").textContent = "Salin manual"; }
+      setTimeout(() => { $("copyBtn").textContent = "Salin username"; }, 2000);
+    });
+    $("itemLines").replaceChildren(...(o.lines || []).map(l => {
+      const li = document.createElement("li");
+      const a = document.createElement("span"); a.textContent = l.name;
+      const b = document.createElement("span"); b.textContent = rupiah(l.price);
+      li.append(a, b);
+      return li;
+    }));
+    $("itemsCard").hidden = !(o.lines && o.lines.length);
+  }
+
+  function readFile(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = reject;
+      r.readAsDataURL(file);
+    });
+  }
+
+  $("proof").addEventListener("change", () => {
+    const f = $("proof").files[0];
+    $("paidBtn").disabled = !f;
+    $("preview").hidden = !f;
+    if (f) $("preview").src = URL.createObjectURL(f);
+  });
+
+  $("paidBtn").addEventListener("click", async () => {
+    const msg = $("payMsg");
+    const file = $("proof").files[0];
+    if (!file) { showError(msg, "Bukti pembayaran wajib dikirim."); return; }
+    if (file.size > 2 * 1024 * 1024) { showError(msg, "File terlalu besar. Maksimal 2 MB, coba screenshot ulang."); return; }
+    $("paidBtn").disabled = true;
+    msg.className = "msg";
+    msg.textContent = "Mengirim...";
+    try {
+      const body = { token };
+      body.proof = await readFile(file);
+      const res = await fetch(`/api/orders/${id}/paid`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal mengirim.");
+      msg.className = "msg ok";
+      msg.textContent = "Terkirim. Penjual akan memeriksa pembayaranmu.";
+      chat.refresh();
+    } catch (err) {
+      showError(msg, err.name === "TypeError" ? "Tidak bisa terhubung ke server." : err.message);
+      $("paidBtn").disabled = false;
+    }
+  });
+
+  const chat = mountChat({
+    box: $("box"), form: $("form"), input: $("text"), me: "buyer",
+    load: async () => {
+      const res = await fetch(`/api/orders/${id}/messages?token=${encodeURIComponent(token)}`);
+      if (!res.ok) { $("info").textContent = "Link pesanan tidak valid."; throw new Error("akses ditolak"); }
+      return res.json();
+    },
+    send: text => fetch(`/api/orders/${id}/messages`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, text })
+    }),
+    onData: d => {
+      const o = d.order;
+      $("info").textContent = `Pesanan #${o.id} untuk ${o.username}. Status: ${STATUS[o.status]}.`;
+      const idx = { awaiting_payment: 0, verifying: 1, processing: 2, done: 3 }[o.status] ?? -1;
+      [...$("steps").children].forEach((li, i) => { li.className = i < idx ? "done" : i === idx ? "now" : ""; });
+      if (!staticBuilt) { buildStatic(o); staticBuilt = true; }
+      const showPay = o.status === "awaiting_payment" || o.status === "verifying";
+      $("pay").hidden = !showPay;
+      if (!showPay) return;
+      $("total").textContent = rupiah(o.total);
+      if (!payInfoBuilt && o.method) { buildPayInfo(o.method); payInfoBuilt = true; }
+      $("proofBox").hidden = o.status !== "awaiting_payment";
+      if (o.status === "verifying") {
+        $("payMsg").className = "msg ok";
+        $("payMsg").textContent = "Pembayaranmu sedang diperiksa penjual. Kamu bisa chat di bawah sambil menunggu.";
+      }
+    }
+  });
+</script>
+</body>
+</html>

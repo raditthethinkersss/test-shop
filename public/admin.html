@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin pesanan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Rye&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero">
+  <div class="hero-in"><h1>Admin pesanan</h1></div>
+</header>
+
+<main class="page">
+  <form class="login" id="loginForm">
+    <input id="key" type="password" placeholder="Kunci admin" aria-label="Kunci admin" required>
+    <button type="submit">Masuk</button>
+  </form>
+  <p class="sub" id="status"></p>
+
+  <div class="admin">
+    <ul class="orders" id="orders"></ul>
+    <div>
+      <p class="sub" id="current">Pilih pesanan di sebelah kiri.</p>
+      <div class="actions">
+        <select id="statusSel" aria-label="Status pesanan" disabled>
+          <option value="awaiting_payment">Menunggu pembayaran</option>
+          <option value="verifying">Memeriksa pembayaran</option>
+          <option value="processing">Dibayar, sedang diproses</option>
+          <option value="done">Selesai</option>
+          <option value="cancelled">Dibatalkan</option>
+        </select>
+        <button type="button" id="confirmBtn" hidden>Konfirmasi pembayaran</button>
+        <button type="button" id="proofBtn" class="secondary" hidden>Lihat bukti bayar</button>
+      </div>
+      <div class="chat" id="box" aria-live="polite"></div>
+      <form class="sendrow" id="form">
+        <input id="text" type="text" maxlength="500" autocomplete="off" placeholder="Tulis balasan" aria-label="Balasan" required>
+        <button type="submit">Kirim</button>
+      </form>
+    </div>
+  </div>
+</main>
+
+<script src="config.js"></script>
+<script src="chat.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  let key = sessionStorage.getItem("adminKey") || "";
+  let current = null;
+
+  const headers = () => ({ "x-admin-key": key, "Content-Type": "application/json" });
+
+  async function setStatus(status) {
+    if (!current) return;
+    await fetch(`/api/admin/orders/${current}/status`, {
+      method: "POST", headers: headers(), body: JSON.stringify({ status })
+    });
+    chat.refresh();
+    loadOrders();
+  }
+
+  const chat = mountChat({
+    box: $("box"), form: $("form"), input: $("text"), me: "seller",
+    load: async () => {
+      if (!current) return { messages: [] };
+      const res = await fetch(`/api/admin/orders/${current}`, { headers: headers() });
+      if (!res.ok) throw new Error("gagal");
+      return res.json();
+    },
+    send: text => current && fetch(`/api/admin/orders/${current}/messages`, {
+      method: "POST", headers: headers(), body: JSON.stringify({ text })
+    }),
+    onData: d => {
+      const o = d.order;
+      if (!o) return;
+      $("current").textContent = `#${o.id}: ${o.item} untuk ${o.username}. Total ${rupiah(o.total)} via ${o.method ? o.method.name : "-"}.`;
+      $("statusSel").value = o.status;
+      $("statusSel").disabled = false;
+      $("confirmBtn").hidden = !(o.status === "awaiting_payment" || o.status === "verifying");
+      $("proofBtn").hidden = !o.hasProof;
+    }
+  });
+
+  $("confirmBtn").addEventListener("click", () => setStatus("processing"));
+  $("statusSel").addEventListener("change", e => setStatus(e.target.value));
+
+  // Bukti bayar butuh header kunci admin, jadi diambil lewat fetch lalu dibuka sebagai blob
+  $("proofBtn").addEventListener("click", async () => {
+    const res = await fetch(`/api/admin/orders/${current}/proof`, { headers: { "x-admin-key": key } });
+    if (!res.ok) { $("status").textContent = "Bukti bayar tidak bisa dibuka."; return; }
+    window.open(URL.createObjectURL(await res.blob()), "_blank");
+  });
+
+  async function loadOrders() {
+    if (!key) { $("status").textContent = "Masukkan kunci admin lalu klik Masuk."; return; }
+    let res;
+    try { res = await fetch("/api/admin/orders", { headers: headers() }); }
+    catch { $("status").textContent = "Tidak bisa terhubung ke server. Buka lewat http://localhost:3000/admin.html, bukan klik dua kali file-nya."; return; }
+    if (!res.ok) { $("status").textContent = "Kunci admin salah atau belum diatur di server."; return; }
+    const list = await res.json();
+    $("status").textContent = list.length ? "" : "Belum ada pesanan masuk.";
+    $("orders").replaceChildren(...list.map(o => {
+      const li = document.createElement("li");
+      if (o.id === current) li.setAttribute("aria-current", "true");
+      const title = document.createElement("strong");
+      title.textContent = `#${o.id} ${o.item}`;
+      const meta = document.createElement("small");
+      meta.textContent = `${o.username}, ${rupiah(o.total)}`;
+      const st = document.createElement("small");
+      st.textContent = `${STATUS[o.status]}, ${o.messageCount} pesan`;
+      li.append(title, meta, st);
+      li.addEventListener("click", () => { current = o.id; chat.refresh(); loadOrders(); });
+      return li;
+    }));
+  }
+
+  $("loginForm").addEventListener("submit", e => {
+    e.preventDefault();
+    key = $("key").value;
+    sessionStorage.setItem("adminKey", key);
+    loadOrders();
+  });
+
+  loadOrders();
+  setInterval(loadOrders, 5000);
+</script>
+</body>
+</html>
